@@ -1,0 +1,90 @@
+from multiServerQueue import MultiServerQueue
+from user import User
+
+tables = {
+    2: 10,
+    3: 10,
+    4: 10,
+    5: 10,
+    6: 10
+}
+
+class Restaurant:
+    
+    
+    def __init__(self, nServer: int, tables: dict) -> None:
+        self.checkOuts = MultiServerQueue(nServer)
+        self.tables = dict(tables)
+        self.capacities = sorted(tables.keys())
+        self.maxCapacityTable = max(self.capacities)
+        self.serviceTimePerPerson = 1.5
+        self.waitingToSit: list[User] = []
+        
+        
+    def getFreeTables(self, n: int) -> bool:
+        # returns True if there is at least one free table with capacity >= n
+        
+        if n > self.maxCapacityTable:
+            raise ValueError
+        
+        for cap in self.capacities:
+            if cap >= n and self.tables[cap] > 0:
+                return True
+            
+        return False
+        
+        
+    def getServiceTime(self, n: int) -> float:
+        return n*self.serviceTimePerPerson
+    
+    
+    def userArrival(self, user: User) -> bool:
+        return self.checkOuts.clientArrival(user)
+    
+    
+    def userSit(self, n: int) -> int:
+        # return the capacity of the table, it is to be put in the event
+        if n > self.maxCapacityTable:
+            raise ValueError
+        
+        for cap in self.capacities:
+            if cap >= n and self.tables[cap] > 0:
+                self.tables[cap] -= 1
+                return cap
+        
+        raise ValueError
+    
+    
+    def userLeaveCheckOut(self) -> None|User:
+        # return None if there is no other user waiting in queue
+        # return the user that is going to be served if there is someone waiting in queue
+            # so I can put the event for the service's ending in the FES
+        return self.checkOuts.clientDeparture()
+    
+    
+    def insertWaitingToSit(self, user: User) -> None:
+        self.waitingToSit.append(user)
+    
+    
+    def userExit(self, tableCapacity: int) -> None|tuple[User, int]:
+        # return User and capacity of the table if there is a table for the waiting group
+        # return None if there is no one waiting or if there is no table for the capacity the people waiting
+        
+        self.tables[tableCapacity] += 1
+        
+        if len(self.waitingToSit) > 0:
+            for user in self.waitingToSit:
+                n = user.getN()
+                for cap in self.capacities:
+                    if cap >= n and self.tables[cap] > 0:
+                        self.waitingToSit.remove(user)
+                        return (user, cap)
+                        
+    
+    def leaveQueue(self, userID: int) -> bool:
+        return self.checkOuts.clientLeftQueue(userID)
+        
+        
+    
+    
+    
