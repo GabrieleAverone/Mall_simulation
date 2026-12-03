@@ -89,10 +89,10 @@ class Restaurant:
                         return user
                         
     
-    def leaveQueue(self, userID: int) -> bool:
-        return self.checkOuts.clientLeftQueue(userID)
+    def leaveQueue(self, userID: int, time: float) -> bool:
+        return self.checkOuts.clientLeftQueue(userID, time)
         
         
     
     
-    
+    

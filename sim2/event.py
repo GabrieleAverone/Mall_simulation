@@ -6,10 +6,14 @@ from enum import Enum, auto
 from user import User
 
 
+# chiavi del dizionario Event.info (evita typo con stringhe sparse nel codice)
+SHOP_ID = 'shopID'
+TABLE_CAP = 'tableCap'
+
+
 class EventType(Enum):
     CLIENT_SPAWN = auto()
     
-    PARKING_ARRIVAL = auto()
     PARKING_LEAVE_QUEUE = auto()
     BACK_TO_PARKING = auto()
     

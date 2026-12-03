@@ -35,8 +35,8 @@ class Parking:
         return nextUser
     
     
-    def leaveQueue(self, userID: int) -> bool:
-        return self.spots.clientLeftQueue(userID)
+    def leaveQueue(self, userID: int, time: float) -> bool:
+        return self.spots.clientLeftQueue(userID, time)
     
     
     def getCarInQueue(self) -> int:
@@ -44,4 +44,4 @@ class Parking:
     
     
     def getFreeSpots(self) -> int:
-        return self.spots.getFreeServers()
+        return self.spots.getFreeServers()
