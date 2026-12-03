@@ -101,25 +101,31 @@ sim_cfg = dataclasses.replace(
 
 
 def runReplications(cfg: Config, nReps: int, simTime: float, warmup: float,
-                    sampleEvery: float, outDir: str) -> None:
+                    sampleEvery: float, outDir: str, window: bool = False) -> None:
     """
     Esegue nReps repliche indipendenti (seed = cfg.seed + i, una nuova Simulation ciascuna)
     e salva i risultati in outDir, senza fare analisi ne' grafici (vedi analysis.py):
       - history.csv: una riga per (replica, istante di campionamento) con tutte le KPI
       - final.csv:   una riga per replica con le KPI a fine simulazione
     Le KPI sono medie cumulative dalla fine del warm-up (window=False).
+    Con window=True le KPI sono quelle di ogni intervallo (history_window.csv) e non si
+    salva final.csv: a fine run le statistiche sono appena state azzerate.
     """
     os.makedirs(outDir, exist_ok=True)
     historyRows, finalRows = [], []
     for rep in range(nReps):
         sim = Simulation(dataclasses.replace(cfg, seed=cfg.seed + rep))
-        sim.run(simTime, warmup=warmup, sampleEvery=sampleEvery)
+        sim.run(simTime, warmup=warmup, sampleEvery=sampleEvery, window=window)
         for t, kpi in sim.history:
             historyRows.append({'rep': rep, 'time': t, **kpi})
-        finalRows.append({'rep': rep, 'time': sim.time, **sim.getKPIs()})
+        if not window:
+            finalRows.append({'rep': rep, 'time': sim.time, **sim.getKPIs()})
         print(f"replica {rep + 1}/{nReps} fatta (seed {cfg.seed + rep})")
 
-    for name, rows in (('history.csv', historyRows), ('final.csv', finalRows)):
+    historyName = 'history_window.csv' if window else 'history.csv'
+    for name, rows in ((historyName, historyRows), ('final.csv', finalRows)):
+        if not rows:
+            continue
         with open(os.path.join(outDir, name), 'w', newline='') as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
@@ -134,7 +140,8 @@ if __name__ == "__main__":
     parser.add_argument('--warmup', type=float, default=500.0, help="transitorio da scartare [min]")
     parser.add_argument('--sampleEvery', type=float, default=100.0, help="passo di campionamento KPI [min]")
     parser.add_argument('--out', default='results')
+    parser.add_argument('--window', action='store_true', help="KPI per intervallo invece che cumulative")
     parser.add_argument('--baseline', action='store_true', help="usa base_cfg (senza congestione)")
     args = parser.parse_args()
     runReplications(base_cfg if args.baseline else sim_cfg, args.reps, args.simTime,
-                    args.warmup, args.sampleEvery, args.out)
+                    args.warmup, args.sampleEvery, args.out, args.window)
