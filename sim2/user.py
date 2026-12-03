@@ -38,6 +38,9 @@ class User:
         self.fullShopCounter = 0
         self.fullShops: list[int] = []    # solo gli ultimi MAX_REMEMBERED_FULL_SHOPS
 
+        self.tParked: float | None = None       # istante in cui ottiene il posto auto
+        self.tWaitTable: float | None = None    # istante in cui inizia ad aspettare un tavolo
+
 
 
     @classmethod
