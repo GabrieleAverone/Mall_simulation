@@ -58,3 +58,36 @@ def plotKPIs(histories: dict, outDir: str = "plots", keys: list[str] | None = No
         fig.tight_layout()
         fig.savefig(os.path.join(outDir, f"{key}.png"), dpi=120)
         plt.close(fig)
+
+
+def welchSmooth(y, w: int) -> np.ndarray:
+    """
+    Media mobile di Welch di una serie y (media tra repliche di ogni intervallo), finestra w.
+    Per l'elemento i (da 0) usa gli elementi da i-h a i+h con h = min(i, w):
+    all'inizio la finestra e' piu' stretta, poi e' di 2w+1 elementi centrati su i.
+    Restituisce solo i primi len(y)-w elementi (oltre, la finestra uscirebbe dai dati).
+    """
+    y = np.asarray(y, dtype=float)
+    return np.array([y[i - min(i, w): i + min(i, w) + 1].mean() for i in range(len(y) - w)])
+
+
+def plotWelch(times: list[float], data: np.ndarray, key: str, windowSizes: list[int],
+              outDir: str = "welch") -> None:
+    """
+    data: matrice (repliche x intervalli) della KPI a finestre, ottenuta con warm-up = 0.
+    Salva in outDir un grafico: media tra repliche (grigio) e la sua media mobile di Welch
+    per ogni w in windowSizes. Il warm-up si sceglie dove le curve lisce diventano piatte.
+    """
+    os.makedirs(outDir, exist_ok=True)
+    mean = data.mean(axis=0)
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.plot(times, mean, color='gray', alpha=0.4, linewidth=0.8, label='media repliche')
+    for w in windowSizes:
+        ax.plot(times[:len(mean) - w], welchSmooth(mean, w), linewidth=1.6, label=f'Welch w={w}')
+    ax.set_title(f"{key} (Welch, {len(data)} repliche)")
+    ax.set_xlabel("tempo simulato [min]")
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(outDir, f"{key}.png"), dpi=120)
+    plt.close(fig)

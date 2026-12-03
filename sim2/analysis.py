@@ -6,12 +6,26 @@ from collections import defaultdict
 
 import numpy as np
 
-from plots import plotKPIs, confidenceHalfWidth
+from plots import plotKPIs, plotWelch, confidenceHalfWidth
+
+# KPI a media nel tempo, adatte a Welch (quelle "media di eventi" sono troppo rumorose a finestre)
+WELCH_KEYS = ['parking_utilization', 'supermarket_utilization', 'restaurant_utilization']
 
 
 def readCsv(path: str) -> list[dict]:
     with open(path, newline='') as f:
         return [{k: float(v) for k, v in row.items()} for row in csv.DictReader(f)]
+
+
+def welch(inDir: str, outDir: str, windowSizes: list[int]) -> None:
+    # richiede history_window.csv ottenuto con: main.py --window --warmup 0 (e sampleEvery piccolo)
+    rows = readCsv(os.path.join(inDir, 'history_window.csv'))
+    reps = sorted({int(row['rep']) for row in rows})
+    times = sorted({row['time'] for row in rows})
+    for key in WELCH_KEYS:
+        data = np.array([[row[key] for row in rows if int(row['rep']) == rep] for rep in reps])
+        plotWelch(times, data, key, windowSizes, os.path.join(outDir, 'welch'))
+    print(f"grafici di Welch salvati in {outDir}/welch/")
 
 
 def main(inDir: str, outDir: str, window: bool = False) -> None:
@@ -51,5 +65,10 @@ if __name__ == "__main__":
     parser.add_argument('--in', dest='inDir', default='results')
     parser.add_argument('--out', default='analysis')
     parser.add_argument('--window', action='store_true', help="grafici delle KPI per intervallo")
+    parser.add_argument('--welch', action='store_true', help="grafici di Welch per scegliere il warm-up")
+    parser.add_argument('--welchW', type=int, nargs='+', default=[5, 10, 20], help="finestre della media mobile")
     args = parser.parse_args()
-    main(args.inDir, args.out, args.window)
+    if args.welch:
+        welch(args.inDir, args.out, args.welchW)
+    else:
+        main(args.inDir, args.out, args.window)
