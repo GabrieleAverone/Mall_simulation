@@ -1,11 +1,11 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from collections import defaultdict
 from typing import Optional
 
 from shop import Shop
 from user import User, ShoppingCenterArea
 from FES import FES
-from event import Event, EventType
+from event import Event, EventType, SHOP_ID, TABLE_CAP
 from restaurant import Restaurant
 from parking import Parking
 from distributions import *
@@ -81,6 +81,7 @@ class Simulation:
         return distance / self.cfg.walk_speed * self.rng.uniform(0.8, 1.2)
 
     def __init__(self, cfg: Config):
+        User.resetIDs()          # gli ID utente ripartono da 1 a ogni replica
         self.FES = FES()
         self.cfg = cfg
         self.rng = np.random.default_rng(seed=cfg.seed)
@@ -115,7 +116,6 @@ class Simulation:
         self.handlers = {
             EventType.CLIENT_SPAWN:                     self.clientSpawn,
 
-            EventType.PARKING_ARRIVAL:                  self.arrivalToParking,
             EventType.PARKING_LEAVE_QUEUE:              self.leaveQueueParking,
             EventType.BACK_TO_PARKING:                  self.leaveParking,
 
@@ -194,7 +194,7 @@ class Simulation:
     
     def resetStats(self) -> None:
         for q in self.queues.values():
-            q.resetStats()
+            q.resetStats(self.time)
         self.samples = defaultdict(list)       # campioni per utente
         self.eventCount = defaultdict(int)
         self.fullArea = {shopID: 0.0 for shopID in self.shops}
@@ -215,11 +215,11 @@ class Simulation:
     def getKPIs(self) -> dict:
         T = self.time - self.statsStart
         mean = lambda x: sum(x) / len(x) if x else float('nan')
-        served = lambda q: q.nArrivals - q.nAbandons - q.getLenQueue()
         k = {}
         for name, q in self.queues.items():
             k[f'{name}_abandonProb'] = q.nAbandons / q.nArrivals if q.nArrivals else float('nan')
             k[f'{name}_meanWait'] = mean(q.waits)
+            k[f'{name}_meanAbandonWait'] = mean(q.abandonWaits)
             k[f'{name}_utilization'] = q.busyArea / (q.nServers * T)
         k['parking_meanTimeInside'] = mean(self.samples['parking_timeInside'])
         k['restaurant_meanTableWait'] = mean(self.samples['restaurant_tableWait'])
@@ -228,9 +228,10 @@ class Simulation:
             k[f'shop{shopID}_fullFraction'] = self.fullArea[shopID] / T
         k['gallery_meanVisited'] = mean(self.samples['gallery_visited'])
         k['gallery_meanFound_full'] = mean(self.samples['gallery_full'])
-        k['supermarket_conversion'] = served(self.superMarket.checkOuts) / max(1, self.eventCount[EventType.SUPERMARKET_ARRIVAL])
+        marketEntries = self.eventCount[EventType.SUPERMARKET_LEAVE] + self.eventCount[EventType.SUPERMARKET_ARRIVAL_TO_CHECKOUTS]
+        k['supermarket_conversion'] = self.superMarket.checkOuts.nStarted / max(1, marketEntries)
         shopEntries = self.eventCount[EventType.SHOP_LEAVE] + self.eventCount[EventType.SHOP_ARRIVAL_TO_CHECKOUTS]
-        k['gallery_conversion'] = sum(served(s.checkOuts) for s in self.shops.values()) / max(1, shopEntries)
+        k['gallery_conversion'] = sum(s.checkOuts.nStarted for s in self.shops.values()) / max(1, shopEntries)
         return k
 
 
@@ -252,12 +253,14 @@ class Simulation:
         elif dest == ShoppingCenterArea.SHOPS_GALLERY:
             newEvent = Event(totalTime, EventType.SHOP_GALLERY_ARRIVAL, user)
             self.FES.insertEvent(newEvent)
-        else:
+        elif dest == ShoppingCenterArea.RESTAURANT:
             newEvent = Event(totalTime, EventType.RESTAURANT_ARRIVAL, user)
             self.FES.insertEvent(newEvent)
+        else:
+            raise ValueError(f"area di destinazione non valida: {dest}")
             
             
-    def _backToParcking(self, time: float, user: User, start: ShoppingCenterArea):
+    def _backToParking(self, time: float, user: User, start: ShoppingCenterArea):
         if start == ShoppingCenterArea.SHOPS_GALLERY:
             self.samples['gallery_visited'].append(user.visitedShopCounter)
             self.samples['gallery_full'].append(user.fullShopCounter)
@@ -274,11 +277,13 @@ class Simulation:
             if place == ShoppingCenterArea.RESTAURANT:
                 newEvent = Event(totalTime, EventType.RESTAURANT_LEAVE_QUEUE, user)
             elif place == ShoppingCenterArea.SHOPS_GALLERY:
-                newEvent = Event(totalTime, EventType.SHOP_LEAVE_QUEUE, user, {'shopID': shopID})
+                newEvent = Event(totalTime, EventType.SHOP_LEAVE_QUEUE, user, {SHOP_ID: shopID})
             elif place == ShoppingCenterArea.SUPERMARKET:
                 newEvent = Event(totalTime, EventType.SUPERMARKET_LEAVE_QUEUE, user)
-            else:
+            elif place == ShoppingCenterArea.PARKING:
                 newEvent = Event(totalTime, EventType.PARKING_LEAVE_QUEUE, user)
+            else:
+                raise ValueError(f"area non valida per la coda: {place}")
             self.FES.insertEvent(newEvent)
         
         
@@ -304,7 +309,7 @@ class Simulation:
             
     def leaveQueueParking(self, time: float, user: User, info: dict):
         
-        left = self.parking.leaveQueue(user.getID())
+        left = self.parking.leaveQueue(user.getID(), time)
         
         if left:
             # aggiornare contatori per statistiche
@@ -345,7 +350,7 @@ class Simulation:
         
         nextUser = self.superMarket.userEndCheckOut(time)
         self.superMarket.userExit(user)
-        self._backToParcking(time, user, ShoppingCenterArea.SUPERMARKET)
+        self._backToParking(time, user, ShoppingCenterArea.SUPERMARKET)
         
         if nextUser is not None:
             serviceTime = self.superMarket.getServiceTime()
@@ -355,16 +360,16 @@ class Simulation:
             
             
     def leaveSuperMarketQueue(self, time: float, user: User, info: dict):
-        left = self.superMarket.leaveQueue(user.getID())
+        left = self.superMarket.leaveQueue(user.getID(), time)
         
         if left:
             self.superMarket.userExit(user)
-            self._backToParcking(time, user, ShoppingCenterArea.SUPERMARKET)
+            self._backToParking(time, user, ShoppingCenterArea.SUPERMARKET)
         
         
     def leaveSuperMarket(self, time: float, user: User, info: dict):
         self.superMarket.userExit(user)
-        self._backToParcking(time, user, ShoppingCenterArea.SUPERMARKET)
+        self._backToParking(time, user, ShoppingCenterArea.SUPERMARKET)
         
     #  ------------------------------------------------------------------------------------------------ #    
         
@@ -390,7 +395,7 @@ class Simulation:
             tableCap = self.restaurant.userSit(user.getN())
             mealTime = self.restaurant.getMealTime()
             totalTime = time + mealTime
-            newEvent = Event(totalTime, EventType.RESTAURANT_LEAVE_TABLE, user, {'tableCap': tableCap})
+            newEvent = Event(totalTime, EventType.RESTAURANT_LEAVE_TABLE, user, {TABLE_CAP: tableCap})
             self.FES.insertEvent(newEvent)
             
             nextUser = self.restaurant.userLeaveCheckOut(time)
@@ -407,15 +412,15 @@ class Simulation:
                 
     def leaveRestaurantTable(self, time: float, user: User, info: dict):
         
-        self._backToParcking(time, user, ShoppingCenterArea.RESTAURANT)
+        self._backToParking(time, user, ShoppingCenterArea.RESTAURANT)
         
-        nextUser = self.restaurant.userExit(info['tableCap'], user.getN())
+        nextUser = self.restaurant.userExit(info[TABLE_CAP], user.getN())
         if nextUser is not None:
             self.samples['restaurant_tableWait'].append(time - nextUser.tWaitTable)
             nextTableCap = self.restaurant.userSit(nextUser.getN())
             mealTime = self.restaurant.getMealTime()
             totalTime = time + mealTime
-            newEvent = Event(totalTime, EventType.RESTAURANT_LEAVE_TABLE, nextUser, {'tableCap': nextTableCap})
+            newEvent = Event(totalTime, EventType.RESTAURANT_LEAVE_TABLE, nextUser, {TABLE_CAP: nextTableCap})
             self.FES.insertEvent(newEvent)
             
             nextServedUser = self.restaurant.userLeaveCheckOut(time)
@@ -428,10 +433,10 @@ class Simulation:
                 
     def leaveRestaurantQueue(self, time: float, user: User, info: dict):
         
-        left = self.restaurant.leaveQueue(user.getID())
+        left = self.restaurant.leaveQueue(user.getID(), time)
         
         if left:
-            self._backToParcking(time, user, ShoppingCenterArea.RESTAURANT)
+            self._backToParking(time, user, ShoppingCenterArea.RESTAURANT)
             
     # ------------------------------------------------------------------------------------------------- #
     
@@ -441,16 +446,16 @@ class Simulation:
         if dest is not None:
             timeToShop = self.timeToShop(start, dest) # i parametri da passare saranno la partenza e la destinazione
             totalTime = time + timeToShop
-            newEvent = Event(totalTime, EventType.SHOP_ARRIVAL, user, {"shopID": dest})
+            newEvent = Event(totalTime, EventType.SHOP_ARRIVAL, user, {SHOP_ID: dest})
             self.FES.insertEvent(newEvent)
         else:
-            self._backToParcking(time, user, ShoppingCenterArea.SHOPS_GALLERY)
+            self._backToParking(time, user, ShoppingCenterArea.SHOPS_GALLERY)
         
         
     def _shopCheckOuts(self, time: float, user: User, shop: Shop):
         serviceTime = shop.getServiceTime()
         totalTime = time + serviceTime
-        newEvent = Event(totalTime, EventType.SHOP_LEAVE_CHECKOUTS, user, {'shopID': shop.getID()})
+        newEvent = Event(totalTime, EventType.SHOP_LEAVE_CHECKOUTS, user, {SHOP_ID: shop.getID()})
         self.FES.insertEvent(newEvent)
         
         
@@ -460,7 +465,7 @@ class Simulation:
         
     def arrivalToShop(self, time: float, user: User, info: dict):
         
-        shopID = info['shopID']
+        shopID = info[SHOP_ID]
         currentShop = self.shops[shopID]
         
         if currentShop.isFull():
@@ -469,24 +474,24 @@ class Simulation:
             if user.keepShopping(list(self.shops.keys())):
                 self._goToShop(time, user, currentShop.getID())
             else:
-                self._backToParcking(time, user, ShoppingCenterArea.SHOPS_GALLERY)      
+                self._backToParking(time, user, ShoppingCenterArea.SHOPS_GALLERY)      
         else:
             user.updateVisited(shopID)
             if user.purchase():
                 timeInShop = currentShop.userEntrance(user)
                 totalTime = time +  timeInShop
-                newEvent = Event(totalTime, EventType.SHOP_ARRIVAL_TO_CHECKOUTS, user, {'shopID': shopID})
+                newEvent = Event(totalTime, EventType.SHOP_ARRIVAL_TO_CHECKOUTS, user, {SHOP_ID: shopID})
                 self.FES.insertEvent(newEvent)
             else:
                 timeInShop = currentShop.userEntrance(user)
                 totalTime = time +  timeInShop
-                newEvent = Event(totalTime, EventType.SHOP_LEAVE, user, {'shopID': shopID})
+                newEvent = Event(totalTime, EventType.SHOP_LEAVE, user, {SHOP_ID: shopID})
                 self.FES.insertEvent(newEvent)
             
     
     def arrivalToShopCheckOuts(self, time: float, user: User, info: dict):
         
-        shopID = info['shopID']
+        shopID = info[SHOP_ID]
         currentShop = self.shops[shopID]
         
         served = currentShop.userArrivalCheckOut(user, time)
@@ -497,7 +502,7 @@ class Simulation:
             
             
     def leaveShopCheckOuts(self, time: float, user: User, info: dict):
-        shopID = info['shopID']
+        shopID = info[SHOP_ID]
         currentShop = self.shops[shopID]
         
         currentShop.userExit(user)
@@ -506,39 +511,30 @@ class Simulation:
         if user.keepShopping(list(self.shops.keys())):
             self._goToShop(time, user, shopID)
         else:
-            self._backToParcking(time, user, ShoppingCenterArea.SHOPS_GALLERY)
+            self._backToParking(time, user, ShoppingCenterArea.SHOPS_GALLERY)
             
         if nextUser is not None:
             self._shopCheckOuts(time, nextUser, currentShop)
             
             
     def shopLeave(self, time: float, user: User, info: dict):
-        shopID = info['shopID']
+        shopID = info[SHOP_ID]
         currentShop = self.shops[shopID]
         
         currentShop.userExit(user)
         if user.keepShopping(list(self.shops.keys())):
             self._goToShop(time, user, currentShop.getID())
         else:
-            self._backToParcking(time, user, ShoppingCenterArea.SHOPS_GALLERY)
+            self._backToParking(time, user, ShoppingCenterArea.SHOPS_GALLERY)
             
             
     def shopLeaveQueue(self, time: float, user: User, info: dict):
-        shopID = info['shopID']
+        shopID = info[SHOP_ID]
         currentShop = self.shops[shopID]    
         
-        if currentShop.leaveQueue(user.getID()):
+        if currentShop.leaveQueue(user.getID(), time):
             currentShop.userExit(user)
             if user.keepShopping(list(self.shops.keys())):
                 self._goToShop(time, user, currentShop.getID())
             else:
-                self._backToParcking(time, user, ShoppingCenterArea.SHOPS_GALLERY)
-        
-            
-
-            
-
-        
-            
-                
-            
+                self._backToParking(time, user, ShoppingCenterArea.SHOPS_GALLERY)

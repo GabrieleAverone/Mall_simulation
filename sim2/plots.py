@@ -1,29 +1,60 @@
 import os
+import warnings
+import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+# quantili t di Student a due code, 95%, per df = 1..30 (oltre: ~ normale)
+_T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+        2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
+        2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042]
+
+
+def confidenceHalfWidth(values) -> float:
+    """Semi-ampiezza dell'intervallo di confidenza al 95% della media (ignora i NaN)."""
+    x = np.asarray(values, dtype=float)
+    x = x[~np.isnan(x)]
+    n = len(x)
+    if n < 2:
+        return float('nan')
+    t = _T95[n - 2] if n - 1 <= 30 else 1.96
+    return float(t * x.std(ddof=1) / np.sqrt(n))
+
 
 def plotKPIs(histories: dict, outDir: str = "plots", keys: list[str] | None = None) -> None:
     """
-    histories: {etichetta: sim.history}, una voce per simulazione/replica.
-    Salva in outDir un grafico per KPI, con una linea per ogni simulazione.
+    histories: {etichetta: sim.history}, una voce per replica; tutte le repliche devono
+    avere gli stessi istanti di campionamento.
+    Salva in outDir un grafico per KPI: linee sottili = singole repliche,
+    linea spessa = media tra repliche, banda = intervallo di confidenza al 95% (>= 2 repliche).
     """
     os.makedirs(outDir, exist_ok=True)
     firstHistory = next(iter(histories.values()))
     keys = keys or list(firstHistory[0][1].keys())
+    times = [t for t, _ in firstHistory]
 
     for key in keys:
+        data = np.array([[kpi[key] for _, kpi in h] for h in histories.values()], dtype=float)
         fig, ax = plt.subplots(figsize=(7, 4))
-        for label, history in histories.items():
-            times = [t for t, _ in history]
-            values = [kpi[key] for _, kpi in history]
-            ax.plot(times, values, label=label, linewidth=1.2)
+        for row in data:
+            ax.plot(times, row, color='tab:blue', alpha=0.3, linewidth=0.8)
+        if np.isnan(data).all():
+            ax.text(0.5, 0.5, "nessun dato (evento mai avvenuto)", ha='center',
+                    va='center', transform=ax.transAxes)
+        else:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', RuntimeWarning)    # colonne tutte NaN
+                mean = np.nanmean(data, axis=0)
+            ax.plot(times, mean, color='tab:blue', linewidth=2, label='media repliche')
+            if len(data) > 1:
+                half = np.array([confidenceHalfWidth(data[:, i]) for i in range(data.shape[1])])
+                ax.fill_between(times, mean - half, mean + half, color='tab:blue', alpha=0.2,
+                                label='IC 95%')
+                ax.legend(fontsize=8)
         ax.set_title(key)
         ax.set_xlabel("tempo simulato [min]")
         ax.grid(alpha=0.3)
-        if len(histories) > 1:
-            ax.legend(fontsize=8)
         fig.tight_layout()
         fig.savefig(os.path.join(outDir, f"{key}.png"), dpi=120)
         plt.close(fig)

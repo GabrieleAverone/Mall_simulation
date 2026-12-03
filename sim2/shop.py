@@ -59,12 +59,12 @@ class Shop:
         return self.checkOuts.clientDeparture(time)
     
     
-    def leaveQueue(self, userID: int) -> bool:
+    def leaveQueue(self, userID: int, time: float) -> bool:
         """
         return True if the client was still in queue
         return False if the client has already been served
         """
-        return self.checkOuts.clientLeftQueue(userID)
+        return self.checkOuts.clientLeftQueue(userID, time)
     
     
     def isFull(self) -> bool:
@@ -77,4 +77,4 @@ class Shop:
     def getServiceTime(self) -> float:
         return lognormal(self.rng, self.meanServiceTime, self.stdServiceTime)
 
-    
+    
