@@ -1,24 +1,22 @@
 from multiServerQueue import MultiServerQueue
+from distributions import lognormal
 from user import User
-
-tables = {
-    2: 10,
-    3: 10,
-    4: 10,
-    5: 10,
-    6: 10
-}
 
 class Restaurant:
     
     
-    def __init__(self, nServer: int, tables: dict) -> None:
+    def __init__(self, nServer: int, tables: dict, meanMealTime: float, stdMealTime: float, 
+                 meanServiceTime: float, stdServiceTime: float, rng) -> None:
         self.checkOuts = MultiServerQueue(nServer)
         self.tables = dict(tables)
         self.capacities = sorted(tables.keys())
         self.maxCapacityTable = max(self.capacities)
-        self.serviceTimePerPerson = 1.5
+        self.meanMealTime = meanMealTime
+        self.stdMealTime = stdMealTime
+        self.meanServiceTimePerPerson = meanServiceTime
+        self.stdServiceTimePerPerson = stdServiceTime
         self.waitingToSit: list[User] = []
+        self.rng = rng
         
         
     def getFreeTables(self, n: int) -> bool:
@@ -35,7 +33,11 @@ class Restaurant:
         
         
     def getServiceTime(self, n: int) -> float:
-        return n*self.serviceTimePerPerson
+        return n* lognormal(self.rng, self.meanServiceTimePerPerson, self.stdServiceTimePerPerson)
+    
+    
+    def getMealTime(self, ) -> float:
+        return lognormal(self.rng, self.meanMealTime, self.stdMealTime)
     
     
     def userArrival(self, user: User) -> bool:
@@ -66,7 +68,7 @@ class Restaurant:
         self.waitingToSit.append(user)
     
     
-    def userExit(self, tableCapacity: int) -> None|tuple[User, int]:
+    def userExit(self, tableCapacity: int) -> None|User:
         # return User and capacity of the table if there is a table for the waiting group
         # return None if there is no one waiting or if there is no table for the capacity the people waiting
         
@@ -78,7 +80,7 @@ class Restaurant:
                 for cap in self.capacities:
                     if cap >= n and self.tables[cap] > 0:
                         self.waitingToSit.remove(user)
-                        return (user, cap)
+                        return user
                         
     
     def leaveQueue(self, userID: int) -> bool:

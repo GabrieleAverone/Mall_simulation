@@ -1,13 +1,17 @@
 from user import User
 from multiServerQueue import MultiServerQueue
+from distributions import lognormal
 
 
 class Parking:
     
-    def __init__(self, capacity: int) -> None:
+    def __init__(self, capacity: int, meanTime: float, stdTime: float, rng) -> None:
         
         self.capacity = capacity
         self.spots = MultiServerQueue(capacity)
+        self.rng = rng
+        self.meanTime = meanTime
+        self.stdTime = stdTime
 
     
     def park(self, user: User) -> bool:
@@ -20,7 +24,10 @@ class Parking:
     
     
     def timeToPark(self) -> float:
-        return 10 + 10 * ( (self.capacity - self.spots.getFreeServers()) / self.capacity)
+        nCars = self.capacity - self.spots.getFreeServers()
+        occupancy = nCars / self.capacity
+        search = lognormal(self.rng, self.meanTime, self.stdTime) * (0.1 + occupancy)
+        return 3 + search
     
     
     def leave(self) -> None|User:

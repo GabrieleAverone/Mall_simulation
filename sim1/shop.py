@@ -1,19 +1,23 @@
 from user import User
 from multiServerQueue import MultiServerQueue
+from distributions import lognormal
 
 
 class Shop:
     
-    _incrementalID = 0
-    
-    def __init__(self, nServers: int, capacity: int) -> None:
-        self.ID = Shop._incrementalID
-        Shop._incrementalID += 1
+    def __init__(self, shopID: int, nServers: int, capacity: int, meanTime: float, stdTime: float, 
+                 meanServiceTime: float, stdServiceTime: float, crowdEffect: float, rng) -> None:
+        self.ID = shopID
         self.checkOuts = MultiServerQueue(nServers=nServers)
         self.capacity = capacity
         self.nCustomerInside = 0
-        self.standardTime = 10
-    
+        self.meanTime = meanTime
+        self.stdTime = stdTime
+        self.rng = rng
+        self.crowdEffect = crowdEffect
+        
+        self.meanServiceTime = meanServiceTime
+        self.stdServiceTime = stdServiceTime
     
     def getPeopleInQueue(self) -> int:
         return self.checkOuts.getLenQueue()
@@ -30,16 +34,16 @@ class Shop:
         #           - a shop specified parameter
         #           - number of people inside the shop
         
-        self.nCustomerInside += 1
-        userTime = user.getTimeInShop()
-        shopTime = self.standardTime + self.standardTime * (self.nCustomerInside/100)
-        totalTime = userTime + shopTime
-        
+        self.nCustomerInside += user.getN()
+        userHurry = user.getHurryFactor()
+        crowdFactor = 1 + self.crowdEffect * (self.nCustomerInside/self.capacity)
+        shopTime = lognormal(self.rng, self.meanTime, self.stdTime) * crowdFactor
+        totalTime = shopTime * userHurry
         return totalTime
     
     
-    def userExit(self) -> None:
-        self.nCustomerInside -= 1
+    def userExit(self, user: User) -> None:
+        self.nCustomerInside -= user.getN()
         
         
     def userArrivalCheckOut(self, user: User) -> bool:
@@ -56,19 +60,21 @@ class Shop:
     
     
     def leaveQueue(self, userID: int) -> bool:
-        # return True if the client was still in queue
-        # return False if the client has already been served
+        """
+        return True if the client was still in queue
+        return False if the client has already been served
+        """
         return self.checkOuts.clientLeftQueue(userID)
     
     
     def isFull(self) -> bool:
-        return self.nCustomerInside == self.capacity
+        return self.nCustomerInside >= self.capacity
     
     def getID(self) -> int:
         return self.ID
     
     
     def getServiceTime(self) -> float:
-        
-        raise NotImplementedError
+        return lognormal(self.rng, self.meanServiceTime, self.stdServiceTime)
+
     
